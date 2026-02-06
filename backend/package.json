@@ -1,0 +1,19 @@
+{
+  "name": "inmapper-pwa-backend",
+  "version": "1.0.0",
+  "description": "Inmapper PWA Backend - Asset versioning ve offline destek API",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "seed": "node src/scripts/seed.js",
+    "build": "node scripts/build.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.18.2",
+    "compression": "^1.7.4"
+  }
+}
+

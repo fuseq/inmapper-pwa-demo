@@ -1,0 +1,10 @@
+{
+  "title": "Inmapper PWA Demo",
+  "description": "Hash-based cache busting",
+  "features": [
+    "Otomatik dosya versiyonlama",
+    "Hash-based cache busting",
+    "Service Worker"
+  ]
+}
+

@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Inmapper PWA Demo - Hash-Based Cache Busting">
+  <meta name="theme-color" content="#2196F3">
+  
+  <title>Inmapper PWA Demo</title>
+  
+  <!-- Backend CSS -->
+  <link rel="stylesheet" href="http://localhost:3001/static/css/app.css">
+</head>
+<body>
+  <div class="container">
+    <h1>
+      Inmapper PWA Demo
+      <span id="status" class="status offline">Offline</span>
+    </h1>
+    <p class="version">Hash-Based Cache Busting & Otomatik Güncelleme Sistemi</p>
+
+    <div class="file-content">
+      <h3>📄 data.json İçeriği:</h3>
+      <pre id="json-content">Yükleniyor...</pre>
+    </div>
+
+    <div class="file-content">
+      <h3>🎨 app.css Durumu:</h3>
+      <pre id="css-info">Kontrol ediliyor...</pre>
+    </div>
+
+    <div class="file-content">
+      <h3>ℹ️ Sistem Bilgisi:</h3>
+      <pre id="system-info">Yükleniyor...</pre>
+    </div>
+
+    <div class="file-content">
+      <h3>🗺️ SVG Harita (274 KB - IndexedDB):</h3>
+      <img src="http://localhost:3001/static/map.svg" alt="Floor Plan" style="width: 100%; max-width: 600px; border: 1px solid #ddd; border-radius: 4px;">
+    </div>
+  </div>
+
+  <!-- Scripts -->
+  <script src="js/config.js"></script>
+  <script src="js/utils.js"></script>
+  <script src="js/storage/local-storage-manager.js"></script>
+  <script src="js/storage/indexed-db-manager.js"></script>
+  <script src="js/storage/auto-cache-manager.js"></script>
+  
+  <!-- Main App -->
+  <script>
+    (async () => {
+      // Online/Offline status - Gerçek network kontrolü ile
+      const statusEl = document.getElementById('status');
+      
+      const checkOnlineStatus = async () => {
+        // navigator.onLine ilk kontrol
+        if (!navigator.onLine) {
+          statusEl.textContent = 'Offline';
+          statusEl.className = 'status offline';
+          return false;
+        }
+        
+        // Gerçek network isteği ile doğrula
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 3000); // 3 saniye timeout
+          
+          const response = await fetch('http://localhost:3001/api/build/manifest', {
+            method: 'HEAD', // Sadece header kontrolü, data indirme
+            cache: 'no-cache',
+            signal: controller.signal
+          });
+          
+          clearTimeout(timeoutId);
+          
+          if (response.ok) {
+            statusEl.textContent = 'Online';
+            statusEl.className = 'status online';
+            return true;
+          }
+        } catch (error) {
+          // Network hatası = offline
+          statusEl.textContent = 'Offline';
+          statusEl.className = 'status offline';
+          return false;
+        }
+        
+        statusEl.textContent = 'Offline';
+        statusEl.className = 'status offline';
+        return false;
+      };
+      
+      // İlk kontrol
+      await checkOnlineStatus();
+      
+      // Event listener'lar
+      window.addEventListener('online', checkOnlineStatus);
+      window.addEventListener('offline', checkOnlineStatus);
+      
+      // Periyodik kontrol (her 5 saniyede bir)
+      setInterval(checkOnlineStatus, 5000);
+
+      // Load JSON data
+      try {
+        const response = await fetch('http://localhost:3001/static/data.json');
+        const data = await response.json();
+        document.getElementById('json-content').textContent = JSON.stringify(data, null, 2);
+      } catch (error) {
+        document.getElementById('json-content').textContent = `Error: ${error.message}`;
+      }
+
+      // CSS info
+      const cssInfo = {
+        url: 'http://localhost:3001/static/css/app.css',
+        hash: LocalStorageManager.get('hash_/css/app.css') || 'N/A',
+        buildTime: LocalStorageManager.get('last_build_time') || 'N/A'
+      };
+      document.getElementById('css-info').textContent = JSON.stringify(cssInfo, null, 2);
+
+      // System info
+      const systemInfo = {
+        serviceWorker: 'serviceWorker' in navigator ? 'Destekleniyor' : 'Desteklenmiyor',
+        swController: navigator.serviceWorker?.controller ? 'Aktif' : 'Pasif',
+        cacheAPI: 'caches' in window ? 'Destekleniyor' : 'Desteklenmiyor',
+        indexedDB: 'indexedDB' in window ? 'Destekleniyor' : 'Desteklenmiyor'
+      };
+      document.getElementById('system-info').textContent = JSON.stringify(systemInfo, null, 2);
+
+      // Initialize Auto Cache Manager
+      await AutoCacheManager.init();
+
+      // Auto update every 10 seconds
+      setInterval(async () => {
+        if (!Utils.isOnline()) return;
+        
+        const { hasUpdates, updates } = await AutoCacheManager.checkForUpdates();
+        
+        if (hasUpdates && updates.length > 0) {
+          console.log(`🔄 ${updates.length} dosya güncellendi, sayfa yenileniyor...`);
+          
+          // Service Worker'a cache temizle mesajı
+          if (navigator.serviceWorker.controller) {
+            navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_CACHE' });
+            await new Promise(resolve => setTimeout(resolve, 500));
+          }
+          
+          await AutoCacheManager.applyUpdates(updates);
+          
+          setTimeout(() => {
+            window.location.reload(true);
+          }, 100);
+        }
+      }, 10000);
+    })();
+  </script>
+  
+  <!-- Service Worker Registration -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      // Service Worker'dan mesaj dinle
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data.type === 'NETWORK_STATUS') {
+          const statusEl = document.getElementById('status');
+          if (event.data.online) {
+            statusEl.textContent = 'Online';
+            statusEl.className = 'status online';
+          } else {
+            statusEl.textContent = 'Offline';
+            statusEl.className = 'status offline';
+          }
+        }
+      });
+      
+      window.addEventListener('load', async () => {
+        try {
+          const registration = await navigator.serviceWorker.register('/sw.js');
+          console.log('✅ Service Worker registered:', registration.scope);
+        } catch (error) {
+          console.error('❌ Service Worker registration failed:', error);
+        }
+      });
+    }
+  </script>
+
+  <!-- Debug Helper: Cache Inspector -->
+  <script>
+    // Konsoldan çağırılabilir: checkCacheForLargeFiles()
+    window.checkCacheForLargeFiles = async function() {
+      if (!('caches' in window)) {
+        console.log('❌ Cache API desteklenmiyor');
+        return;
+      }
+
+      const cacheName = 'inmapper-cache-v4';
+      
+      try {
+        const cache = await caches.open(cacheName);
+        const keys = await cache.keys();
+        
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        console.log(`📦 ${cacheName} İçeriği (${keys.length} dosya):`);
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        
+        const largeFiles = [];
+        const LARGE_FILE_THRESHOLD = 100 * 1024; // 100 KB
+        
+        for (const request of keys) {
+          const url = request.url;
+          const response = await cache.match(request);
+          
+          if (response) {
+            const blob = await response.clone().blob();
+            const sizeKB = (blob.size / 1024).toFixed(2);
+            const isLarge = blob.size >= LARGE_FILE_THRESHOLD;
+            
+            if (isLarge) {
+              largeFiles.push({ url, size: blob.size, sizeKB });
+              console.log(`🚨 BÜYÜK DOSYA (${sizeKB} KB): ${url}`);
+            } else {
+              console.log(`✅ Küçük dosya (${sizeKB} KB): ${url}`);
+            }
+          }
+        }
+        
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        if (largeFiles.length === 0) {
+          console.log('✅✅✅ BÜYÜK DOSYA YOK - MÜKEMMEL!');
+        } else {
+          console.log(`❌❌❌ ${largeFiles.length} BÜYÜK DOSYA VAR - SORUN!`);
+          console.table(largeFiles);
+        }
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        
+        return largeFiles;
+      } catch (error) {
+        console.error('❌ Cache kontrolü hatası:', error);
+      }
+    };
+
+    // Otomatik cache kontrolü (3 saniye sonra)
+    setTimeout(() => {
+      console.log('\n🔍 Otomatik cache kontrolü başlatılıyor...\n');
+      window.checkCacheForLargeFiles();
+    }, 3000);
+  </script>
+</body>
+</html>
